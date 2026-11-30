@@ -2,12 +2,13 @@
 #include <sql.h>
 #include <sqlext.h>
 
+#include <algorithm>
+#include <cstring>
 #include <string>
 
-#include "../util/valuePtrHelper.hpp"
 #include "../util/writeLog.hpp"
+#include "columnAttributes.hpp"
 #include "handles/statementHandle.hpp"
-#include "mappings/typeMappings.hpp"
 
 #pragma warning(push)
 /*
@@ -45,107 +46,49 @@ SQLRETURN SQL_API SQLColAttribute(SQLHSTMT StatementHandle,
                                   _Out_opt_ SQLPOINTER NumericAttributePtr) {
 #endif
 #pragma warning(pop)
-  WriteLog(LL_TRACE, "Entering SQLColAttribute");
+  WriteLog(LL_TRACE,
+           "Entering SQLColAttribute, column " + std::to_string(ColumnNumber) +
+               ", field " + std::to_string(FieldIdentifier));
   Statement* statement = reinterpret_cast<Statement*>(StatementHandle);
 
   Descriptor* ird            = statement->impRowDesc;
   DescriptorField columnInfo = ird->getField(ColumnNumber);
+  // Slot 0 of the descriptor is the bookmark column.
+  SQLSMALLINT columnCount = std::max<SQLSMALLINT>(ird->getFieldCount() - 1, 0);
 
-  switch (FieldIdentifier) {
-    case SQL_DESC_CONCISE_TYPE: { // 2
-      WriteLog(LL_TRACE, "  Getting SQL column type");
-      SQLSMALLINT odbcTypeCode =
-          TRINO_RAW_TYPE_TO_ODBC_TYPE_CODE[columnInfo.trinoRawTypeName];
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = odbcTypeCode;
-      }
-      break;
-    }
-    case SQL_DESC_UNSIGNED: { // 8
-      // Trino does not support unsigned integer types, they're
-      // always mapped to the next larger type. In the case of
-      // unsigned int64s, they are mapped to decimals.
-      WriteLog(LL_TRACE, "  Getting SQL column signed-nessness");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.isUnsigned;
-      }
-      break;
-    }
-    case SQL_COLUMN_TYPE_NAME: { // 14
-      WriteLog(LL_TRACE, "  Getting SQL column name");
-      std::string columnTypeName = columnInfo.trinoRawTypeName;
-      writeNullTermStringToPtr(
-          CharacterAttributePtr, columnTypeName, StringLengthPtr);
-      break;
-    }
-    case SQL_DESC_NUM_PREC_RADIX: { // 32
-      WriteLog(LL_TRACE, "  Getting SQL column attribute NumPrecRadix");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.numPrecRadix;
-      }
-      break;
-    }
-    case SQL_DESC_LENGTH: { // 1003
-      WriteLog(LL_TRACE, "  Getting SQL column length");
-      // How do we handle non-fixed length varchars?
-      // For now, this defaults to SQL_NO_TOTAL (-4).
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.length;
-      }
-      break;
-    }
-    case SQL_DESC_PRECISION: { // 1005
-      WriteLog(LL_TRACE, "  Getting SQL column precision");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.precision;
-      }
-      break;
-    }
-    case SQL_DESC_SCALE: { // 1006
-      WriteLog(LL_TRACE, "  Getting SQL column scale");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.scale;
-      }
-      break;
-    }
-    case SQL_DESC_NULLABLE: { // 1008
-      WriteLog(LL_TRACE, "  Getting SQL column null-abilty");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.nullable;
-      }
-      break;
-    }
-    case SQL_DESC_NAME: { // 1011
-      WriteLog(LL_TRACE, "  Getting SQL column name");
-      std::string columnName = columnInfo.columnName;
-      writeNullTermStringToPtr(
-          CharacterAttributePtr, columnName, StringLengthPtr);
-      break;
-    }
-    case SQL_DESC_UNNAMED: { // 1012
-      WriteLog(LL_TRACE, "  Getting SQL column named-ness");
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) = columnInfo.named;
-      }
-      break;
-    }
-    case SQL_DESC_OCTET_LENGTH: { // 1013
-      WriteLog(LL_TRACE, "  Getting SQL column octet length");
-      SQLULEN octetLength =
-          TRINO_RAW_TYPE_TO_ODBC_SIZE_BYTES[columnInfo.trinoRawTypeName];
-      if (NumericAttributePtr) {
-        *((SQLINTEGER*)NumericAttributePtr) =
-            static_cast<SQLINTEGER>(columnInfo.octetLength);
-      }
-      break;
-    }
-    default: {
-      WriteLog(LL_ERROR,
-               "  ERROR: Unhandled Column attribute type: " +
-                   std::to_string(FieldIdentifier));
-      return SQL_ERROR;
-    }
+  ColumnAttributeValue value;
+  if (!getColumnAttribute(columnInfo, FieldIdentifier, columnCount, value)) {
+    std::string errorMessage =
+        "Unknown FieldIdentifier to SQLColAttribute with id: " +
+        std::to_string(FieldIdentifier);
+    WriteLog(LL_ERROR, "  ERROR: " + errorMessage);
+    // HY091 = Invalid Descriptor Field Identifier.
+    statement->setError(ErrorInfo(errorMessage, "HY091"));
+    return SQL_ERROR;
   }
 
+  if (!value.isText) {
+    // SQLLEN is the pointer's width on both targets, so a negative value such
+    // as SQL_NO_TOTAL reaches 64-bit callers sign-extended.
+    if (NumericAttributePtr) {
+      *reinterpret_cast<SQLLEN*>(NumericAttributePtr) = value.number;
+    }
+    return SQL_SUCCESS;
+  }
+
+  if (StringLengthPtr) {
+    *StringLengthPtr = static_cast<SQLSMALLINT>(value.text.length());
+  }
+  if (CharacterAttributePtr && BufferLength > 0) {
+    size_t copied =
+        std::min(value.text.length(), static_cast<size_t>(BufferLength - 1));
+    char* destination = reinterpret_cast<char*>(CharacterAttributePtr);
+    std::memcpy(destination, value.text.data(), copied);
+    destination[copied] = '\0';
+    if (copied < value.text.length()) {
+      statement->setError(ErrorInfo("String data, right truncated", "01004"));
+      return SQL_SUCCESS_WITH_INFO;
+    }
+  }
   return SQL_SUCCESS;
 }

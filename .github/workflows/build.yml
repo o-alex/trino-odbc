@@ -57,7 +57,7 @@ jobs:
       - name: Run unit tests
         shell: cmd
         run: |
-          out\build\x64-release\TestDriver.exe --gtest_filter=StringToBase64Test.*:BasicAuthTest.*:BasicAuthConfigTest.*:RedactSecretValuesTest.*:ConnStrParseTest.*:Base64urlDecoderTest.*:StringTrimTest.*:StringReplaceTest.*:CryptUtils*
+          out\build\x64-release\TestDriver.exe --gtest_filter=StringToBase64Test.*:BasicAuthTest.*:ColumnAttributesTest.*:BasicAuthConfigTest.*:RedactSecretValuesTest.*:ConnStrParseTest.*:Base64urlDecoderTest.*:StringTrimTest.*:StringReplaceTest.*:CryptUtils*
 
       - name: Add dotnet tool cli
         uses: actions/setup-dotnet@v5
