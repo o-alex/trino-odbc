@@ -19,9 +19,12 @@ _Success_(return == SQL_SUCCESS) SQLRETURN SQL_API
   WriteLog(LL_TRACE,
            "  Requesting information type: " + std::to_string(InfoType));
 
+  // A null InfoValue asks only for the length of a string answer. Answer
+  // into a scratch buffer, so every case below can write unconditionally;
+  // none of this driver's answers comes near its size.
+  char scratch[4096];
   if (InfoValue == nullptr) {
-    WriteLog(LL_ERROR, "  ERROR: Exiting SQLGetInfo - InfoValue is null");
-    return SQL_ERROR;
+    InfoValue = scratch;
   }
 
   switch (InfoType) {
@@ -795,6 +798,71 @@ _Success_(return == SQL_SUCCESS) SQLRETURN SQL_API
     case SQL_ASYNC_NOTIFICATION: { // 10025
       // Explicitly say we don't support async stuff
       *((SQLUINTEGER*)InfoValue) = SQL_ASYNC_NOTIFICATION_NOT_CAPABLE;
+      break;
+    }
+    // The answers below describe a read-only, forward-only cursor without
+    // transactions. OLE DB's ODBC bridge (MSDASQL), and so ADO, refuses to
+    // open a connection when SQL_DEFAULT_TXN_ISOLATION has no answer.
+    case SQL_DATA_SOURCE_READ_ONLY: { // 25
+      writeNullTermStringToPtr(InfoValue, "N", StringLengthPtr);
+      break;
+    }
+    case SQL_DEFAULT_TXN_ISOLATION: { // 26
+      *((SQLUINTEGER*)InfoValue) = 0;
+      break;
+    }
+    case SQL_EXPRESSIONS_IN_ORDERBY: { // 27
+      writeNullTermStringToPtr(InfoValue, "Y", StringLengthPtr);
+      break;
+    }
+    case SQL_MULTIPLE_ACTIVE_TXN: { // 37
+      writeNullTermStringToPtr(InfoValue, "N", StringLengthPtr);
+      break;
+    }
+    case SQL_OUTER_JOINS: { // 38
+      writeNullTermStringToPtr(InfoValue, "Y", StringLengthPtr);
+      break;
+    }
+    case SQL_SCROLL_CONCURRENCY: { // 43
+      *((SQLUINTEGER*)InfoValue) = SQL_SCCO_READ_ONLY;
+      break;
+    }
+    case SQL_SCROLL_OPTIONS: { // 44
+      *((SQLUINTEGER*)InfoValue) = SQL_SO_FORWARD_ONLY;
+      break;
+    }
+    case SQL_TXN_CAPABLE: { // 46
+      *((SQLUSMALLINT*)InfoValue) = SQL_TC_NONE;
+      break;
+    }
+    case SQL_TXN_ISOLATION_OPTION:        // 72
+    case SQL_LOCK_TYPES:                  // 78
+    case SQL_POS_OPERATIONS:              // 79
+    case SQL_POSITIONED_STATEMENTS:       // 80
+    case SQL_BOOKMARK_PERSISTENCE:        // 82
+    case SQL_STATIC_SENSITIVITY:          // 83
+    case SQL_DYNAMIC_CURSOR_ATTRIBUTES1:  // 144
+    case SQL_DYNAMIC_CURSOR_ATTRIBUTES2:  // 145
+    case SQL_KEYSET_CURSOR_ATTRIBUTES1:   // 150
+    case SQL_KEYSET_CURSOR_ATTRIBUTES2:   // 151
+    case SQL_STATIC_CURSOR_ATTRIBUTES1:   // 167
+    case SQL_STATIC_CURSOR_ATTRIBUTES2: { // 168
+      // Bitmasks of capabilities this driver has none of.
+      *((SQLUINTEGER*)InfoValue) = 0;
+      break;
+    }
+    case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES1: { // 146
+      *((SQLUINTEGER*)InfoValue) = SQL_CA1_NEXT;
+      break;
+    }
+    case SQL_FORWARD_ONLY_CURSOR_ATTRIBUTES2: { // 147
+      *((SQLUINTEGER*)InfoValue) = SQL_CA2_READ_ONLY_CONCURRENCY;
+      break;
+    }
+    case SQL_MAX_ROW_SIZE:        // 104
+    case SQL_MAX_STATEMENT_LEN: { // 105
+      // Zero represents no specified limit or an unknown limit.
+      *((SQLUINTEGER*)InfoValue) = 0;
       break;
     }
     // Handle other InfoType cases...
