@@ -1,5 +1,6 @@
 #include "../util/windowsLean.hpp"
 #include <sql.h>
+#include <sqlext.h>
 
 #include <cstdint>
 #include <string>
@@ -68,6 +69,20 @@ static void handleBoundColumns(Statement* statement) {
   }
 }
 
+// Reports a SQLFetch result through SQL_ATTR_ROWS_FETCHED_PTR and
+// SQL_ATTR_ROW_STATUS_PTR, when the application set them. The driver
+// fetches one row per call, so the status array has one entry.
+static void reportFetchedRows(Statement* statement, SQLULEN rowsFetched) {
+  Descriptor* ird = statement->impRowDesc;
+  if (ird->Field_RowsProcessedPtr) {
+    *(ird->Field_RowsProcessedPtr) = rowsFetched;
+  }
+  if (ird->Field_ArrayStatusPtr) {
+    ird->Field_ArrayStatusPtr[0] =
+        rowsFetched == 1 ? SQL_ROW_SUCCESS : SQL_ROW_NOROW;
+  }
+}
+
 SQLRETURN SQL_API SQLFetch(SQLHSTMT StatementHandle) {
   WriteLog(LL_TRACE, "Entering SQLFetch");
   if (!StatementHandle) {
@@ -109,12 +124,14 @@ SQLRETURN SQL_API SQLFetch(SQLHSTMT StatementHandle) {
     // and there is no more data
     WriteLog(LL_TRACE, "  SQLFetch is indicating that no data remains");
     statement->trinoQuery->checkpointRowPosition(fetchedPosition);
+    reportFetchedRows(statement, 0);
     return SQL_NO_DATA;
   } else if (fetchedPosition < (trinoQueryRowCount - 1)) {
     // Handle the case that data is waiting to be read.
     WriteLog(LL_TRACE, "  There are more rows to read. Advancing row pointer.");
     statement->setFetchedPosition(fetchedPosition + 1);
     handleBoundColumns(statement);
+    reportFetchedRows(statement, 1);
     return SQL_SUCCESS;
 
   } else if (not trinoQueryCompleted) {

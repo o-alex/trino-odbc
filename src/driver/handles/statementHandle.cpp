@@ -150,9 +150,6 @@ SQLLEN Statement::getFetchedPosition() {
 }
 
 void Statement::setFetchedPosition(SQLLEN pos) {
-  if (this->impRowDesc->Field_RowsProcessedPtr) {
-    *(this->impRowDesc->Field_RowsProcessedPtr) = pos;
-  }
   this->fetchedPosition = pos;
 }
 

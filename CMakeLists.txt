@@ -120,6 +120,7 @@ add_library(TrinoODBC SHARED
             "src/driver/setDescRec.cpp"
             "src/driver/setEnvAttr.cpp"
             "src/driver/setStmtAttr.cpp"
+            "src/driver/statementAttributes.cpp"
             "src/driver/statistics.cpp"
             "src/driver/tables.cpp"
 )
@@ -158,6 +159,7 @@ add_executable(TestDriver
     "test/types/fetchGetDataTest.cpp"
     "test/unit/auth/basicAuthTest.cpp"
     "test/unit/driver/columnAttributesTest.cpp"
+    "test/unit/driver/statementAttributesTest.cpp"
     "test/unit/util/base64decoderTest.cpp"
     "test/unit/util/cryptUtilsTest.cpp"
     "test/unit/util/delimKvpHelperTest.cpp"

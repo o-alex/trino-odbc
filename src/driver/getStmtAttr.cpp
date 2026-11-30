@@ -5,6 +5,7 @@
 #include "../util/writeLog.hpp"
 #include "constants/statementAttrs.hpp"
 #include "handles/statementHandle.hpp"
+#include "statementAttributes.hpp"
 
 SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle,
                                  SQLINTEGER Attribute,
@@ -28,8 +29,11 @@ SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle,
 
   switch (Attribute) {
     case SQL_ATTR_ROW_NUMBER: { // 14
+      // ODBC row numbers start at 1, and 0 means no current row. The fetched
+      // position is 0-based and -1 before the first fetch.
       if (Value) {
-        *reinterpret_cast<SQLULEN*>(Value) = statement->getFetchedPosition();
+        *reinterpret_cast<SQLULEN*>(Value) =
+            static_cast<SQLULEN>(statement->getFetchedPosition() + 1);
       }
       if (StringLength) {
         *StringLength = sizeof(SQLULEN*);
@@ -82,7 +86,41 @@ SQLRETURN SQL_API SQLGetStmtAttr(SQLHSTMT StatementHandle,
       }
       break;
     }
+    case SQL_ATTR_ROWS_FETCHED_PTR: { // 26
+      if (Value) {
+        *reinterpret_cast<SQLULEN**>(Value) =
+            statement->impRowDesc->Field_RowsProcessedPtr;
+      }
+      break;
+    }
+    case SQL_ATTR_ROW_STATUS_PTR: { // 25
+      if (Value) {
+        *reinterpret_cast<SQLUSMALLINT**>(Value) =
+            statement->impRowDesc->Field_ArrayStatusPtr;
+      }
+      break;
+    }
+    case SQL_ATTR_ROW_BIND_OFFSET_PTR: { // 23
+      if (Value) {
+        *reinterpret_cast<SQLLEN**>(Value) = nullptr;
+      }
+      break;
+    }
+    case SQL_ATTR_ROW_BIND_TYPE: { // 5
+      if (Value) {
+        *reinterpret_cast<SQLULEN*>(Value) =
+            statement->appRowDesc->Field_BindType;
+      }
+      break;
+    }
     default: {
+      SQLULEN fixedValue = 0;
+      if (fixedStatementAttribute(Attribute, fixedValue)) {
+        if (Value) {
+          *reinterpret_cast<SQLULEN*>(Value) = fixedValue;
+        }
+        break;
+      }
       WriteLog(LL_ERROR,
                "  ERROR: Unsupported attribute: " + std::to_string(Attribute));
       if (Value) {
